@@ -1,5 +1,6 @@
 #include "camera.hpp"
 #include "astronomy/moons.hpp"
+#include "camera_collision.hpp"
 #include "celestial/celestial_body.hpp"
 #include "scene/scene.hpp"
 
@@ -10,8 +11,17 @@
 #include <limits>
 #include <numbers>
 #include <stdexcept>
+#include <vector>
 
 namespace solar {
+    constexpr double bodyViewDistanceInRadii = 3.5;
+
+    static double collisionRadiusKm(const CelestialBody& body, double kmPerSceneUnit) {
+        const double radius = body.radiusSceneUnits();
+        const double clearance = std::clamp(0.1, radius * 0.01, radius * 0.1);
+        return (radius + clearance) * kmPerSceneUnit;
+    }
+
     // Construct a perspective ray without unprojecting the distant far plane.
     // The solar-system-sized depth range makes the usual float matrix inversion unstable.
     static glm::dvec3 mouseRayDirection(const Camera3D& camera, Vector2 mouse, int width, int height) {
@@ -83,7 +93,8 @@ namespace solar {
         const auto& earth = scene.getCelestialBody(Body::Earth);
         const auto& sun = scene.getCelestialBody(Body::Sun);
         reset(earth.positionKm(), sun.positionKm(), initialDistanceKm);
-        resetToBody(earth, sun.positionKm());
+        selectedBody_ = &earth;
+        lastSelectedPosition_ = earth.positionKm();
     }
 
     Camera::Camera(glm::dvec3 positionKm, glm::dvec3 targetKm, double kmPerSceneUnit)
@@ -108,7 +119,7 @@ namespace solar {
         camera_.up = {0.0f, 1.0f, 0.0f};
         alignCameraUp(camera_);
         orbitTarget_ = nullptr;
-        followedBody_ = nullptr;
+        selectedBody_ = nullptr;
         flightTarget_ = nullptr;
     }
 
@@ -142,25 +153,51 @@ namespace solar {
             return std::any_of(bodies.begin(), bodies.end(), [body](const auto& entry) { return entry.get() == body; });
         };
 
-        if (followedBody_ && !containsBody(followedBody_)) {
-            followedBody_ = nullptr;
+        if (selectedBody_ && !containsBody(selectedBody_)) {
+            selectedBody_ = nullptr;
             flightPullbackKm_ = 0.0;
         }
         if (flightTarget_ && !containsBody(flightTarget_))
             flightTarget_ = nullptr;
 
+        std::vector<MovingSphere> collisionBodies;
+        collisionBodies.reserve(bodies.size());
+        for (const auto& body : bodies) {
+            if (body) {
+                collisionBodies.push_back({body->previousPositionKm(), body->positionKm(),
+                                           collisionRadiusKm(*body, kmPerSceneUnit_)});
+            }
+        }
+
+        const glm::dvec3 previousPosition = positionKm_;
+        const float elapsed = GetFrameTime();
+        std::optional<glm::dvec3> aimPoint;
+        bool flightComplete = false;
         if (flightTarget_) {
-            const glm::dvec3 target = flightTarget_->positionKm();
-            if (!updateFlight(target, GetFrameTime())) {
-                followedBody_ = flightTarget_;
-                lastFollowedPosition_ = target;
+            flightComplete = !updateFlight(flightTarget_->positionKm(), elapsed, aimPoint);
+        } else if (followEnabled_ && selectedBody_) {
+            const glm::dvec3 target = selectedBody_->positionKm();
+            positionKm_ += target - lastSelectedPosition_;
+            lastSelectedPosition_ = target;
+            aimPoint = target;
+        }
+
+        const glm::dvec3 intendedPosition = positionKm_;
+        const glm::dvec3 up{camera_.up.x, camera_.up.y, camera_.up.z};
+        const double skimTime = flightTarget_ && flightDeparted_ ? elapsed : 0.0;
+        positionKm_ = slideCamera(previousPosition, intendedPosition, collisionBodies, up, skimTime);
+        if (aimPoint) {
+            camera_.target = relativeScenePosition(*aimPoint);
+            alignCameraUp(camera_);
+        }
+        if (flightComplete) {
+            constexpr double maxAvoidanceSeconds = 2.0;
+            flightAvoidanceElapsed_ += elapsed;
+            if (glm::length(positionKm_ - intendedPosition) < 1e-4 || flightAvoidanceElapsed_ >= maxAvoidanceSeconds) {
+                selectedBody_ = flightTarget_;
+                lastSelectedPosition_ = selectedBody_->positionKm();
                 flightTarget_ = nullptr;
             }
-        } else if (followedBody_) {
-            const glm::dvec3 target = followedBody_->positionKm();
-            positionKm_ += target - lastFollowedPosition_;
-            camera_.target = relativeScenePosition(target);
-            lastFollowedPosition_ = target;
         }
 
         if (orbitTarget_ && !containsBody(orbitTarget_)) {
@@ -186,9 +223,15 @@ namespace solar {
             }
             if (dragging_) {
                 flightTarget_ = nullptr;
-                followedBody_ = orbitTarget_;
-                lastFollowedPosition_ = orbitTarget_->positionKm();
-                orbit(lastFollowedPosition_, GetMouseDelta());
+                selectedBody_ = orbitTarget_;
+                lastSelectedPosition_ = orbitTarget_->positionKm();
+                const glm::dvec3 orbitStart = positionKm_;
+                orbit(lastSelectedPosition_, GetMouseDelta());
+                for (auto& body : collisionBodies)
+                    body.previousCentre = body.centre;
+                positionKm_ = slideCamera(orbitStart, positionKm_, collisionBodies, up);
+                camera_.target = relativeScenePosition(lastSelectedPosition_);
+                alignCameraUp(camera_);
             }
         }
 
@@ -206,13 +249,20 @@ namespace solar {
 
     void Camera::resetToBody(const CelestialBody& body, glm::dvec3 viewFromKm) {
         const glm::dvec3 target = body.positionKm();
-        const double distance = glm::length(positionKm_ - target);
-        if (glm::length(viewFromKm - target) == 0.0 || distance == 0.0) {
-            return;
+        const glm::dvec3 view{camera_.target.x, camera_.target.y, camera_.target.z};
+        const auto viewpoint = viewFromKm == target ? target - view : viewFromKm;
+        reset(target, viewpoint, bodyViewDistanceInRadii * body.radiusSceneUnits() * kmPerSceneUnit_);
+        selectedBody_ = &body;
+        lastSelectedPosition_ = target;
+    }
+
+    void Camera::setFollowEnabled(bool enabled) {
+        followEnabled_ = enabled;
+        if (enabled && selectedBody_ && !isFlying()) {
+            lastSelectedPosition_ = selectedBody_->positionKm();
+            camera_.target = relativeScenePosition(lastSelectedPosition_);
+            alignCameraUp(camera_);
         }
-        reset(target, viewFromKm, distance);
-        followedBody_ = &body;
-        lastFollowedPosition_ = target;
     }
 
     void Camera::zoom(float wheelMovement, const Scene& scene) {
@@ -235,17 +285,16 @@ namespace solar {
             if (!body) {
                 continue;
             }
-            const double radius = body->radiusSceneUnits();
-            const double clearance = std::clamp(0.1, radius * 0.01, radius * 0.1);
             distance = limitCameraMovement(positionKm_, direction, distance, body->positionKm(),
-                                           (radius + clearance) * kmPerSceneUnit_);
+                                           collisionRadiusKm(*body, kmPerSceneUnit_));
         }
 
         positionKm_ += direction * distance;
-        if (followedBody_) {
-            lastFollowedPosition_ = followedBody_->positionKm();
-            camera_.target = relativeScenePosition(lastFollowedPosition_);
-        }
+        const double targetScale = 1.0 - (steps > 0.0 ? distance : -distance) / (viewDistance * kmPerSceneUnit_);
+        camera_.target = {static_cast<float>(view.x * targetScale), static_cast<float>(view.y * targetScale),
+                          static_cast<float>(view.z * targetScale)};
+        if (flightTarget_ && selectedBody_)
+            lastSelectedPosition_ = selectedBody_->positionKm();
         flightTarget_ = nullptr;
     }
 
@@ -259,27 +308,29 @@ namespace solar {
         const glm::dvec3 view{camera_.target.x, camera_.target.y, camera_.target.z};
         const double viewLength = glm::length(view);
         flightStartDirection_ = viewLength > 0.0 ? view / viewLength : toTarget / distance;
-        flightArrivalDistanceKm_ = std::min(distance, 3.5 * radiusSceneUnits * kmPerSceneUnit_);
+        flightArrivalDistanceKm_ = std::min(distance, bodyViewDistanceInRadii * radiusSceneUnits * kmPerSceneUnit_);
         flightPullbackKm_ = 0.0;
         const auto systemOf = [](Body id) {
             const auto* moon = moonInfo(id);
             return moon ? moon->planet : id;
         };
-        if (!isFlying() && followedBody_ && systemOf(followedBody_->id()) != systemOf(body.id())) {
-            flightDepartureOffset_ = positionKm_ - followedBody_->positionKm();
+        if (!isFlying() && selectedBody_ && systemOf(selectedBody_->id()) != systemOf(body.id())) {
+            flightDepartureOffset_ = positionKm_ - selectedBody_->positionKm();
             const double departureDistance = glm::length(flightDepartureOffset_);
-            const double departureRadius = followedBody_->radiusSceneUnits() * kmPerSceneUnit_;
-            if (departureDistance > departureRadius && departureDistance < 9.0 * departureRadius) {
+            const double departureRadius = selectedBody_->radiusSceneUnits() * kmPerSceneUnit_;
+            if (departureDistance > departureRadius && departureDistance < 9.0 * departureRadius &&
+                glm::dot(flightStartDirection_, -flightDepartureOffset_ / departureDistance) > 0.999) {
                 flightStartDirection_ = -flightDepartureOffset_ / departureDistance;
                 flightPullbackKm_ = std::min(2.0 * departureDistance, 9.0 * departureRadius - departureDistance);
             }
         }
         flightElapsed_ = 0.0;
+        flightAvoidanceElapsed_ = 0.0;
         flightDeparted_ = false;
         flightTarget_ = &body;
     }
 
-    bool Camera::updateFlight(glm::dvec3 targetKm, float elapsedSeconds) {
+    bool Camera::updateFlight(glm::dvec3 targetKm, float elapsedSeconds, std::optional<glm::dvec3>& aimPoint) {
         const double pullbackDuration = flightPullbackKm_ > 0.0 ? 0.85 : 0.0;
         constexpr double turnDuration = 0.7;
         constexpr double travelDuration = 2.0;
@@ -291,13 +342,13 @@ namespace solar {
             // Keep the departure body centred as it recedes, then turn from the end of the pullback.
             const double t = std::min(1.0, flightElapsed_ / pullbackDuration);
             const double smooth = t * t * (3.0 - 2.0 * t);
-            lastFollowedPosition_ = followedBody_->positionKm();
-            positionKm_ = lastFollowedPosition_ + flightDepartureOffset_ -
+            const glm::dvec3 departurePosition = selectedBody_->positionKm();
+            positionKm_ = departurePosition + flightDepartureOffset_ -
                           flightStartDirection_ * (flightPullbackKm_ * smooth);
-            camera_.target = relativeScenePosition(lastFollowedPosition_);
-            alignCameraUp(camera_);
-            if (flightElapsed_ < pullbackDuration)
+            if (flightElapsed_ < pullbackDuration) {
+                aimPoint = departurePosition;
                 return true;
+            }
         }
         if (flightElapsed_ < travelStart) {
             const glm::dvec3 toTarget = targetKm - positionKm_;
@@ -335,8 +386,7 @@ namespace solar {
         const double t = (flightElapsed_ - travelStart) / travelDuration;
         const double smooth = t * t * (3.0 - 2.0 * t);
         positionKm_ = targetKm + flightStartOffset_ * (1.0 - smooth) + flightEndOffset_ * smooth;
-        camera_.target = relativeScenePosition(targetKm);
-        alignCameraUp(camera_);
+        aimPoint = targetKm;
         return flightElapsed_ < duration;
     }
 

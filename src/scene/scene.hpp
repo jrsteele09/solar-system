@@ -1,5 +1,6 @@
 #pragma once
 
+#include "assets.hpp"
 #include "astronomy/ephemeris.hpp"
 #include "camera.hpp"
 #include "celestial/celestial_body.hpp"
@@ -7,7 +8,6 @@
 #include "shader/sun_glow.hpp"
 #include "shader/surface_shader.hpp"
 
-#include <functional>
 #include <memory>
 #include <span>
 #include <vector>
@@ -16,7 +16,7 @@ namespace solar {
     // Scene owns its bodies, textures and lighting.
     class Scene {
       public:
-        Scene(double utcSeconds, double kmPerSceneUnit);
+        Scene(double utcSeconds, double kmPerSceneUnit, const AssetResolver& resolveAsset);
 
         const CelestialBody& getCelestialBody(Body id) const;
         CelestialBody& getCelestialBody(Body id);

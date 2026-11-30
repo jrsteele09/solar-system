@@ -1,6 +1,7 @@
 #include "scene.hpp"
 #include "astronomy/moons.hpp"
 #include "astronomy/planet_orientation.hpp"
+#include "celestial/celestial_body.hpp"
 
 #include <algorithm>
 #include <glm/geometric.hpp>
@@ -20,38 +21,30 @@ namespace solar {
     constexpr double neptuneRadiusKm = 24622.0;
     constexpr double plutoRadiusKm = 1188.3;
 
+    constexpr float saturnRingInnerRadiusRatio = 74658.0f / static_cast<float>(saturnRadiusKm);
+    constexpr float saturnRingOuterRadiusRatio = 136780.0f / static_cast<float>(saturnRadiusKm);
+
     // Cloud texture URL and dimensions
     constexpr const char* earthCloudsUrl = "https://clouds.matteason.co.uk/images/2048x1024/clouds.jpg";
     constexpr int earthCloudsWidth = 2048;
     constexpr int earthCloudsHeight = 1024;
 
-    Scene::Scene(double utcSeconds, double kmPerSceneUnit)
-        : ephemeris_(SOLAR_EPHEMERIS_PATH, SOLAR_SATELLITE_PATH),
-          surfaceShader_(SOLAR_SURFACE_SHADER_VERTEX_PATH, SOLAR_SURFACE_SHADER_FRAGMENT_PATH),
-          sunGlow_(SOLAR_SUN_GLOW_PATH), stars_(SOLAR_STAR_CATALOGUE_PATH) {
+    Scene::Scene(double utcSeconds, double kmPerSceneUnit, const AssetResolver& resolveAsset)
+        : ephemeris_(resolveAsset(Asset::PlanetaryEphemeris), resolveAsset(Asset::SatelliteEphemeris).c_str()),
+          surfaceShader_(resolveAsset(Asset::SurfaceVertexShader).c_str(),
+                         resolveAsset(Asset::SurfaceFragmentShader).c_str()),
+          sunGlow_(resolveAsset(Asset::SunGlowShader).c_str()), stars_(resolveAsset(Asset::StarCatalogue).c_str()) {
 
-        loadOrientationModels(SOLAR_PCK_PATH);
-
-        // Make the Sun at its barycentric position
-        const Mesh sunSphereMesh = Mesh::createSphere(
-            1.0f, 32, 64); // The Sun is drawn with a glow, so it doesn't need a high-resolution mesh.
-
-        bodies_.push_back(CelestialBody::Builder{sunSphereMesh, sunRadiusKm / kmPerSceneUnit}
-                              .id(Body::Sun)
-                              .position(ephemeris_.position(Body::Sun, utcSeconds))
-                              .style(SurfaceStyle::Solid)
-                              .color(Color{255, 255, 248, 255})
-                              .addEffect(sunGlow_)
-                              .build());
+        loadOrientationModels(resolveAsset(Asset::PlanetaryConstants).c_str());
 
         const Mesh planetSphereMesh = Mesh::createSphere(1.0f, 96, 160);
 
         // Lambda to create a celestial body builder with common settings.
-        auto body = [&](Body id, double radius, const char* texture) {
+        auto body = [&](Body id, double radius, Asset texture) {
             CelestialBody::Builder builder{planetSphereMesh, radius / kmPerSceneUnit};
             builder.id(id)
                 .position(ephemeris_.position(id, utcSeconds))
-                .surface(texture)
+                .surface(resolveAsset(texture))
                 .surfaceShader(surfaceShader_)
                 .orientation([id](double utc, double) {
                     auto rotation = orientation(id, utc);
@@ -66,38 +59,66 @@ namespace solar {
             return builder;
         };
 
-        const std::filesystem::path assetDir{SOLAR_ASSET_DIR};
+        auto addMoon = [&](const MoonInfo& moon, const Mesh& mesh, double meshScaleKm) {
+            CelestialBody::Builder builder{mesh, meshScaleKm / kmPerSceneUnit};
+            builder.id(moon.id)
+                .position(ephemeris_.position(moon.id, utcSeconds))
+                .orientation([id = moon.id](double utc, double) { return orientation(id, utc); })
+                .surface(resolveAsset(moon.texture), moon.maxTextureWidth)
+                .surfaceShader(surfaceShader_);
+            if (moon.id == Body::Titan)
+                builder.cloudCover(resolveAsset(Asset::TitanCloudTexture));
+            bodies_.push_back(builder.build());
+        };
 
-        // Keep each moon next to its planet in the fly-to list.
-        auto addSystem = [&](const CelestialBody::Builder& builder) {
-            const Body planetId = bodies_.emplace_back(builder.build())->id();
+        auto addSystem = [&](std::unique_ptr<CelestialBody> body) {
+            const Body planetId = body->id();
+            bodies_.push_back(std::move(body));
+
             for (const auto& moon : majorMoons) {
                 if (moon.planet != planetId)
                     continue;
-                const auto mesh = moon.shapeModel
-                                      ? Mesh::loadSbmtObj(assetDir / moon.shapeModel)
-                                      : Mesh::createEllipsoid(glm::vec3(bodyAxesKm(moon.id)), moon.rings, moon.slices);
-                bodies_.push_back(CelestialBody::Builder{mesh, 1.0 / kmPerSceneUnit}
-                                      .id(moon.id)
-                                      .position(ephemeris_.position(moon.id, utcSeconds))
-                                      .orientation([id = moon.id](double utc, double) { return orientation(id, utc); })
-                                      .surface((assetDir / moon.texture).string(), moon.maxTextureWidth)
-                                      .surfaceShader(surfaceShader_)
-                                      .build());
+
+                if (moon.shapeModel) {
+                    const auto path = resolveAsset(*moon.shapeModel);
+                    const auto shape = Mesh::loadSbmtObj(path);
+                    addMoon(moon, shape, 1.0); // The shape model is already in kilometres.
+                } else {
+                    const auto axes = bodyAxesKm(moon.id);
+                    const double radiusKm = (axes.x + axes.y + axes.z) / 3.0;
+                    addMoon(moon, planetSphereMesh, radiusKm);
+                }
             }
         };
-        addSystem(body(Body::Mercury, mercuryRadiusKm, SOLAR_MERCURY_TEXTURE_PATH));
-        addSystem(body(Body::Venus, venusRadiusKm, SOLAR_VENUS_TEXTURE_PATH));
-        addSystem(body(Body::Earth, earthRadiusKm, SOLAR_EARTH_TEXTURE_PATH)
-                      .nightLights(SOLAR_EARTH_NIGHT_TEXTURE_PATH)
-                      .clouds({earthCloudsUrl, earthCloudsWidth, earthCloudsHeight}));
-        addSystem(body(Body::Mars, marsRadiusKm, SOLAR_MARS_TEXTURE_PATH));
-        addSystem(body(Body::Jupiter, jupiterRadiusKm, SOLAR_JUPITER_TEXTURE_PATH));
-        addSystem(body(Body::Saturn, saturnRadiusKm, SOLAR_SATURN_TEXTURE_PATH)
-                      .rings(SOLAR_SATURN_RING_TEXTURE_PATH, 74658.0f / 58232.0f, 136780.0f / 58232.0f));
-        addSystem(body(Body::Uranus, uranusRadiusKm, SOLAR_URANUS_TEXTURE_PATH));
-        addSystem(body(Body::Neptune, neptuneRadiusKm, SOLAR_NEPTUNE_TEXTURE_PATH));
-        addSystem(body(Body::Pluto, plutoRadiusKm, SOLAR_PLUTO_TEXTURE_PATH));
+
+        // Add the SUN
+        const Mesh sunSphereMesh = Mesh::createSphere(
+            1.0f, 32, 64); // The Sun is drawn with a glow, so it doesn't need a high-resolution mesh.
+
+        bodies_.push_back(CelestialBody::Builder{sunSphereMesh, sunRadiusKm / kmPerSceneUnit}
+                              .id(Body::Sun)
+                              .position(ephemeris_.position(Body::Sun, utcSeconds))
+                              .style(SurfaceStyle::Solid)
+                              .color(Color{255, 255, 248, 255})
+                              .addEffect(sunGlow_)
+                              .build());
+
+        // Add the PLANETS
+        addSystem(body(Body::Mercury, mercuryRadiusKm, Asset::MercuryTexture).build());
+        addSystem(body(Body::Venus, venusRadiusKm, Asset::VenusTexture).build());
+        addSystem(body(Body::Earth, earthRadiusKm, Asset::EarthTexture)
+                      .nightLights(resolveAsset(Asset::EarthNightTexture))
+                      .clouds({earthCloudsUrl, earthCloudsWidth, earthCloudsHeight})
+                      .build());
+        addSystem(body(Body::Mars, marsRadiusKm, Asset::MarsTexture).build());
+        addSystem(body(Body::Jupiter, jupiterRadiusKm, Asset::JupiterTexture).build());
+        addSystem(
+            body(Body::Saturn, saturnRadiusKm, Asset::SaturnTexture)
+                .rings(resolveAsset(Asset::SaturnRingTexture), saturnRingInnerRadiusRatio, saturnRingOuterRadiusRatio)
+                .build());
+        addSystem(body(Body::Uranus, uranusRadiusKm, Asset::UranusTexture).build());
+        addSystem(body(Body::Neptune, neptuneRadiusKm, Asset::NeptuneTexture).build());
+        addSystem(body(Body::Pluto, plutoRadiusKm, Asset::PlutoTexture).build());
     }
 
     const CelestialBody& Scene::getCelestialBody(Body id) const {

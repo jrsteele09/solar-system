@@ -6,7 +6,7 @@ namespace solar {
     // A small overlay for navigating between the bodies in the scene.
     class ControlsPanel {
       public:
-        ControlsPanel();
+        explicit ControlsPanel(const AssetResolver& resolveAsset);
         ~ControlsPanel();
         ControlsPanel(const ControlsPanel&) = delete;
         ControlsPanel& operator=(const ControlsPanel&) = delete;

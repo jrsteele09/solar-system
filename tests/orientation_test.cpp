@@ -1,3 +1,4 @@
+#include "assets.hpp"
 #include "astronomy/moons.hpp"
 #include "astronomy/planet_orientation.hpp"
 #include "mesh/mesh.hpp"
@@ -6,7 +7,7 @@
 #include <iostream>
 #include <stdexcept>
 
-int main() {
+int main(int argc, char** argv) {
     try {
         const auto rings = solar::Mesh::createRings(1.3, 2.3, 12);
         if (rings.texcoords().size() != rings.vertices().size())
@@ -17,8 +18,10 @@ int main() {
             if (rings.texcoords()[i].x != expected)
                 throw std::runtime_error{"Incorrect radial ring texture coordinate"};
         }
-        solar::loadOrientationModels(SOLAR_PCK_PATH);
-        solar::Ephemeris ephemeris{SOLAR_EPHEMERIS_PATH, SOLAR_SATELLITE_PATH};
+        const auto resolveAsset = solar::assetsFromDirectory(argc > 1 ? argv[1] : "assets");
+        solar::loadOrientationModels(resolveAsset(solar::Asset::PlanetaryConstants).c_str());
+        solar::Ephemeris ephemeris{resolveAsset(solar::Asset::PlanetaryEphemeris),
+                                   resolveAsset(solar::Asset::SatelliteEphemeris).c_str()};
         constexpr solar::Body bodies[] = {solar::Body::Mercury,       solar::Body::Venus,
                                           solar::Body::Earth,         solar::Body::Moon,
                                           solar::Body::MarsSystem,    solar::Body::JupiterSystem,

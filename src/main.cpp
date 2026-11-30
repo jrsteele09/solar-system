@@ -1,9 +1,11 @@
+#include "assets.hpp"
 #include "astronomy/time.hpp"
 #include "scene/camera.hpp"
 #include "scene/controls_panel.hpp"
 #include "scene/scene.hpp"
 
 #include <chrono>
+#include <cstdlib>
 #include <raylib.h>
 
 constexpr int screenWidth = 1280;
@@ -15,8 +17,10 @@ constexpr double kmPerSceneUnit = 3185.5042;
 constexpr double initialCameraDistanceSceneUnits = 7.0;
 constexpr double initialCameraDistanceKm = initialCameraDistanceSceneUnits * kmPerSceneUnit;
 
-
 int main() {
+    const char* assetDirectory = std::getenv("SOLAR_ASSET_DIR");
+    const auto resolveAsset = solar::assetsFromDirectory(assetDirectory && *assetDirectory ? assetDirectory : "assets");
+
     SetConfigFlags(FLAG_WINDOW_RESIZABLE);
     InitWindow(screenWidth, screenHeight, "Earth");
     SetWindowMinSize(minimumWindowWidth, minimumWindowHeight);
@@ -27,8 +31,8 @@ int main() {
         const auto steadyStartTime = std::chrono::steady_clock::now();
 
         // Solar System Scene and controls
-        solar::Scene scene{startUtc, kmPerSceneUnit};
-        solar::ControlsPanel controls;
+        solar::Scene scene{startUtc, kmPerSceneUnit, resolveAsset};
+        solar::ControlsPanel controls{resolveAsset};
 
         // Place the camera between Earth and the Sun
         solar::Camera camera{scene, kmPerSceneUnit, initialCameraDistanceKm};

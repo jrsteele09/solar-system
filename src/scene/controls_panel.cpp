@@ -13,9 +13,11 @@ namespace solar {
     constexpr float margin = 18.0f;
     constexpr float rowHeight = 32.0f;
 
-    static Rectangle panelBounds(bool earthNearest, bool showOpacity) {
-        return {GetScreenWidth() - panelWidth - margin, margin, panelWidth,
-                earthNearest ? (showOpacity ? 322.0f : 278.0f) : 190.0f};
+    static Rectangle panelBounds(bool earthNearest, bool showOpacity, bool showCloudCover) {
+        float height = showCloudCover ? 234.0f : 190.0f;
+        if (earthNearest)
+            height = showOpacity ? 322.0f : 278.0f;
+        return {GetScreenWidth() - panelWidth - margin, margin, panelWidth, height};
     }
     static Rectangle comboBounds(Rectangle panel) { return {panel.x + 12, panel.y + 42, panel.width - 24, 34}; }
 
@@ -33,8 +35,9 @@ namespace solar {
     };
     static Rectangle hideBounds(Rectangle panel) { return {panel.x + panel.width - 58, panel.y + 9, 46, 25}; }
     static Rectangle revealBounds() { return {GetScreenWidth() - margin - 90, margin, 90, 28}; }
-    static Rectangle resetBounds(Rectangle panel) { return {panel.x + 12, panel.y + 98, panel.width - 24, 32}; }
-    static Rectangle lightsBounds(Rectangle panel) { return {panel.x + 12, panel.y + 142, panel.width - 24, 32}; }
+    static Rectangle resetBounds(Rectangle panel) { return {panel.x + 12, panel.y + 98, 88, 32}; }
+    static Rectangle followBounds(Rectangle panel) { return {panel.x + 108, panel.y + 98, panel.width - 120, 32}; }
+    static Rectangle firstBodyOptionBounds(Rectangle panel) { return {panel.x + 12, panel.y + 142, panel.width - 24, 32}; }
     static Rectangle cloudsBounds(Rectangle panel, bool enabled) {
         return {panel.x + 12, panel.y + 186, enabled ? 100.0f : panel.width - 24, 32};
     }
@@ -43,8 +46,8 @@ namespace solar {
     }
     static Rectangle opacityBounds(Rectangle panel) { return {panel.x + 12, panel.y + 222, panel.width - 24, 44}; }
     static Rectangle opacityTrack(Rectangle panel) { return {panel.x + 20, panel.y + 251, panel.width - 40, 4}; }
-    static Rectangle shadowBounds(Rectangle panel, bool earthNearest, bool showOpacity) {
-        return {panel.x + 12, panel.y + (earthNearest ? (showOpacity ? 274 : 230) : 142), panel.width - 24, 32};
+    static Rectangle shadowBounds(Rectangle panel) {
+        return {panel.x + 12, panel.y + panel.height - 48, panel.width - 24, 32};
     }
 
     static std::size_t visibleRows(Rectangle combo, std::size_t count) {
@@ -64,7 +67,7 @@ namespace solar {
     static const CelestialBody* selectedBody(std::span<const std::unique_ptr<CelestialBody>> bodies,
                                              const Camera& camera) {
         for (const auto& entry : bodies)
-            if (entry && entry.get() == camera.followedBody())
+            if (entry && entry.get() == camera.selectedBody())
                 return entry.get();
         return nullptr;
     }
@@ -151,7 +154,8 @@ namespace solar {
         DrawLineEx({arrowX, arrowY + 2}, {arrowX + 4, arrowY - 2}, 1.5f, Color{184, 199, 212, 255});
     }
 
-    ControlsPanel::ControlsPanel() : font_(LoadFontEx(SOLAR_UI_FONT_PATH, 36, nullptr, 0)) {
+    ControlsPanel::ControlsPanel(const AssetResolver& resolveAsset)
+        : font_(LoadFontEx(resolveAsset(Asset::UiFont).c_str(), 36, nullptr, 0)) {
         SetTextureFilter(font_.texture, TEXTURE_FILTER_BILINEAR);
     }
 
@@ -162,10 +166,11 @@ namespace solar {
             return CheckCollisionPointRec(GetMousePosition(), revealBounds());
         }
         const auto& earth = scene.getCelestialBody(Body::Earth);
+        const auto* local = localBody(scene.bodies(), camera);
         // While the list is open, an outside click dismisses it without affecting the scene.
         return openMenu_ != FlyToMenu::None || draggingCloudOpacity_ ||
-               CheckCollisionPointRec(GetMousePosition(), panelBounds(localBody(scene.bodies(), camera) == &earth,
-                                                                      earth.clouds().cloudsEnabled()));
+               CheckCollisionPointRec(GetMousePosition(), panelBounds(local == &earth, earth.clouds().cloudsEnabled(),
+                                                                      local && local->hasCloudCover()));
     }
 
     void ControlsPanel::update(Scene& scene, Camera& camera) {
@@ -177,11 +182,13 @@ namespace solar {
         }
         auto& earth = scene.getCelestialBody(Body::Earth);
         const auto bodies = scene.bodies();
-        const bool earthNearest = localBody(bodies, camera) == &earth;
-        const Rectangle panel = panelBounds(earthNearest, earth.clouds().cloudsEnabled());
+        const auto* local = localBody(bodies, camera);
+        const bool earthNearest = local == &earth;
+        const bool showCloudCover = local && local->hasCloudCover();
+        const Rectangle panel = panelBounds(earthNearest, earth.clouds().cloudsEnabled(), showCloudCover);
         const Rectangle combo = comboBounds(panel);
         const CelestialBody* selected = selectedBody(bodies, camera);
-        const Body system = currentSystem(selected);
+        const Body system = currentSystem(selected ? selected : local);
         const bool hasMoons = systemHasMoons(system);
         const FlyToButtons buttons(combo, hasMoons);
         // Dismiss an open moon list before any click can select a row in the new system.
@@ -256,7 +263,7 @@ namespace solar {
             earth.clouds().setCloudOpacity((mouse.x - track.x) / track.width);
             return;
         }
-        if (!camera.isFlying() && selected && selected->id() != Body::Sun &&
+        if (!camera.isFlying() && selected &&
             CheckCollisionPointRec(mouse, resetBounds(panel))) {
             // Reset a moon to its planet-facing side.
             const auto* moon = moonInfo(selected->id());
@@ -264,7 +271,15 @@ namespace solar {
             const auto& viewpoint = scene.getCelestialBody(observer);
             camera.resetToBody(*selected, viewpoint.positionKm());
         }
-        if (earthNearest && CheckCollisionPointRec(mouse, lightsBounds(panel)))
+        if (!camera.isFlying() && selected && CheckCollisionPointRec(mouse, followBounds(panel))) {
+            camera.setFollowEnabled(!camera.followEnabled());
+            return;
+        }
+        if (showCloudCover && CheckCollisionPointRec(mouse, firstBodyOptionBounds(panel))) {
+            auto& body = scene.getCelestialBody(local->id());
+            body.setCloudCoverEnabled(!body.cloudCoverEnabled());
+        }
+        if (earthNearest && CheckCollisionPointRec(mouse, firstBodyOptionBounds(panel)))
             earth.setLightsEnabled(!earth.lightsEnabled());
         if (earthNearest && earth.clouds().cloudsEnabled() &&
             CheckCollisionPointRec(mouse, refreshCloudsBounds(panel))) {
@@ -273,7 +288,7 @@ namespace solar {
         }
         if (earthNearest && CheckCollisionPointRec(mouse, cloudsBounds(panel, earth.clouds().cloudsEnabled())))
             earth.clouds().enableClouds(!earth.clouds().cloudsEnabled());
-        if (CheckCollisionPointRec(mouse, shadowBounds(panel, earthNearest, earth.clouds().cloudsEnabled())))
+        if (CheckCollisionPointRec(mouse, shadowBounds(panel)))
             scene.setShadowsEnabled(!scene.shadowsEnabled());
     }
 
@@ -292,7 +307,8 @@ namespace solar {
         }
         const auto& earth = scene.getCelestialBody(Body::Earth);
         const bool earthNearest = local == &earth;
-        const Rectangle panel = panelBounds(earthNearest, earth.clouds().cloudsEnabled());
+        const bool showCloudCover = local && local->hasCloudCover();
+        const Rectangle panel = panelBounds(earthNearest, earth.clouds().cloudsEnabled(), showCloudCover);
         const Rectangle combo = comboBounds(panel);
         const Vector2 mouse = GetMousePosition();
         DrawRectangleRounded(panel, 0.08f, 8, Color{12, 20, 32, 225});
@@ -301,7 +317,7 @@ namespace solar {
         const bool hideHovered = CheckCollisionPointRec(mouse, hide);
         DrawRectangleRounded(hide, 0.25f, 6, hideHovered ? Color{58, 79, 99, 255} : Color{35, 48, 64, 255});
         label(font_, "Hide", hide.x + 8, hide.y + 5, 14, Color{225, 233, 240, 255});
-        const Body system = currentSystem(selected);
+        const Body system = currentSystem(selected ? selected : local);
         const bool hasMoons = systemHasMoons(system);
         const FlyToButtons buttons(combo, hasMoons);
         const bool moonsOpen = openMenu_ == FlyToMenu::Moons && moonsMenuSystem_ == system;
@@ -311,14 +327,24 @@ namespace solar {
             drawFlyToButton(font_, "Moons", buttons.moons, mouse, moonsOpen);
 
         const Rectangle reset = resetBounds(panel);
-        const bool canReset = !camera.isFlying() && selected && selected->id() != Body::Sun;
+        const bool canReset = !camera.isFlying() && selected;
         const bool hovered = canReset && !menuOpen && CheckCollisionPointRec(mouse, reset);
         DrawRectangleRounded(reset, 0.2f, 6, hovered ? Color{58, 79, 99, 255} : Color{35, 48, 64, 255});
         label(font_, "Reset view", reset.x + 10, reset.y + 7, 16,
               canReset ? Color{225, 233, 240, 255} : Color{100, 113, 126, 255});
 
+        const Rectangle follow = followBounds(panel);
+        const bool followHovered = canReset && !menuOpen && CheckCollisionPointRec(mouse, follow);
+        const bool following = camera.followEnabled();
+        const Color followColor = followHovered ? Color{58, 79, 99, 255}
+                                  : following  ? Color{54, 83, 109, 255}
+                                               : Color{35, 48, 64, 255};
+        DrawRectangleRounded(follow, 0.2f, 6, followColor);
+        label(font_, following ? "Following" : "Follow", follow.x + 8, follow.y + 7, 15,
+              canReset ? Color{225, 233, 240, 255} : Color{100, 113, 126, 255});
+
         if (earthNearest) {
-            const Rectangle lights = lightsBounds(panel);
+            const Rectangle lights = firstBodyOptionBounds(panel);
             const bool lightsHovered = !menuOpen && CheckCollisionPointRec(mouse, lights);
             DrawRectangleRounded(lights, 0.2f, 6, lightsHovered ? Color{58, 79, 99, 255} : Color{35, 48, 64, 255});
             label(font_, "Earth lights", lights.x + 10, lights.y + 7, 16, Color{225, 233, 240, 255});
@@ -356,7 +382,17 @@ namespace solar {
             }
         }
 
-        const Rectangle shadows = shadowBounds(panel, earthNearest, earth.clouds().cloudsEnabled());
+        if (showCloudCover) {
+            const Rectangle clouds = firstBodyOptionBounds(panel);
+            const bool hovered = !menuOpen && CheckCollisionPointRec(mouse, clouds);
+            const bool enabled = local->cloudCoverEnabled();
+            DrawRectangleRounded(clouds, 0.2f, 6, hovered ? Color{58, 79, 99, 255} : Color{35, 48, 64, 255});
+            label(font_, "Clouds", clouds.x + 10, clouds.y + 7, 16, Color{225, 233, 240, 255});
+            label(font_, enabled ? "ON" : "OFF", clouds.x + clouds.width - 38, clouds.y + 7, 15,
+                  enabled ? Color{153, 211, 185, 255} : Color{157, 171, 184, 255});
+        }
+
+        const Rectangle shadows = shadowBounds(panel);
         const bool shadowsHovered = !menuOpen && CheckCollisionPointRec(mouse, shadows);
         DrawRectangleRounded(shadows, 0.2f, 6, shadowsHovered ? Color{58, 79, 99, 255} : Color{35, 48, 64, 255});
         label(font_, "Shadow", shadows.x + 10, shadows.y + 7, 16, Color{225, 233, 240, 255});
@@ -373,7 +409,7 @@ namespace solar {
             for (std::size_t index = 0; index < rows; ++index) {
                 const std::size_t i = first + index;
                 const Rectangle row = bodyBounds(list, index);
-                const bool isSelected = moons ? selected == options[i] : selected && system == options[i]->id();
+                const bool isSelected = moons ? selected == options[i] : (selected || local) && system == options[i]->id();
                 if (isSelected || CheckCollisionPointRec(mouse, row))
                     DrawRectangleRounded(row, 0.2f, 6, isSelected ? Color{54, 83, 109, 255} : Color{42, 59, 77, 255});
                 label(font_, bodyName(options[i]->id()), row.x + 8, row.y + 6, 17, Color{232, 238, 244, 255});

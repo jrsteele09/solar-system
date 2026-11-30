@@ -70,6 +70,7 @@ namespace solar {
 
     CelestialBody::CelestialBody(const Builder& builder)
         : id_(builder.id_), orientationFunction_(builder.orientation_), positionKm_(builder.position_),
+          previousPositionKm_(builder.position_),
           size_(checkedSize(builder.radius_)), surfaceShader_(builder.surfaceShader_),
           drawSolid_(!builder.surface_.empty() || builder.style_ == SurfaceStyle::Solid), color_(builder.color_),
           effects_(builder.effects_) {
@@ -142,7 +143,15 @@ namespace solar {
         return *clouds_;
     }
 
+    void CelestialBody::setCloudCoverEnabled(bool enabled) {
+        if (!cloudCover_)
+            return;
+        cloudCoverEnabled_ = enabled;
+        setMaterialTexture(MATERIAL_MAP_ALBEDO, enabled ? cloudCover_->texture() : surface_->texture());
+    }
+
     void CelestialBody::update(glm::dvec3 positionKm, const glm::mat4& orientation) {
+        previousPositionKm_ = positionKm_;
         positionKm_ = positionKm;
         orientation_ = orientation;
     }
@@ -195,6 +204,8 @@ namespace solar {
         if ((!nightTexture_.empty() || clouds_) && (surface_.empty() || !surfaceShader_)) {
             throw std::invalid_argument{"Night lights and clouds require a surface and surface shader"};
         }
+        if (!cloudCover_.empty() && surface_.empty())
+            throw std::invalid_argument{"An opaque cloud cover requires a surface"};
 
         auto body = std::unique_ptr<CelestialBody>{new CelestialBody{*this}};
 
@@ -217,6 +228,9 @@ namespace solar {
 
         if (clouds_) {
             body->clouds_ = std::make_unique<Clouds>(*clouds_);
+        }
+        if (!cloudCover_.empty()) {
+            body->cloudCover_ = std::make_unique<SurfaceTexture>(cloudCover_.c_str(), surfaceMaxWidth_, false);
         }
 
         if (rings_) {

@@ -23,6 +23,14 @@ The first build caches planetary textures in `assets/textures/`, moon maps and m
 `assets/moons/`, JPL kernels in `assets/kernels/`, and the star catalogue in `assets/stars/`.
 These downloads are ignored by Git and shared by all build directories in the checkout.
 
+By default the viewer loads assets from `assets/` relative to the working directory.
+Set `SOLAR_ASSET_DIR` to use a different asset folder, with the same layout including
+`fonts/` and `shaders/`:
+
+```sh
+SOLAR_ASSET_DIR="/path/to/assets" ./build/solar_system
+```
+
 ## Third-party libraries and data
 
 - [raylib](https://www.raylib.com/) version 6.2.

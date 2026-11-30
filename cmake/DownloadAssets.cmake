@@ -56,7 +56,7 @@ foreach(model IN ITEMS phobos_g_296m_spc_obj_0000n00000_v004 deimos_g_167m_spc_o
 endforeach()
 
 foreach(map IN ITEMS phobos.jpg deimos.jpg io.png europa.jpg ganymede.jpg callisto.jpg
-        mimas.jpg enceladus.jpg tethys.jpg dione.jpg rhea.jpg titan-clouds.jpg iapetus.jpg
+        mimas.jpg enceladus.jpg tethys.jpg dione.jpg rhea.jpg titan.png titan-clouds.jpg iapetus.jpg
         miranda.jpg ariel.jpg triton.jpg charon.jpg)
 
     download_asset("moons/${map}" "${MOON_MAPS}/hires/${map}")

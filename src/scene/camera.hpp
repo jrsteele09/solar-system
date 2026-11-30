@@ -1,6 +1,7 @@
 #pragma once
 
 #include <glm/vec3.hpp>
+#include <optional>
 #include <raylib.h>
 
 namespace solar {
@@ -23,11 +24,13 @@ namespace solar {
         // Click a body to fly to it, drag it to orbit, or scroll to zoom.
         void updateOrbitControls(const Scene& scene, bool acceptMouse = true);
 
-        // Fly to a body or face it from a chosen direction at the current distance.
+        // Fly to a body or reset the view from a chosen direction.
         void flyToBody(const CelestialBody& body);
         void resetToBody(const CelestialBody& body, glm::dvec3 viewFromKm);
-        const CelestialBody* followedBody() const { return followedBody_; }
+        const CelestialBody* selectedBody() const { return selectedBody_; }
         bool isFlying() const { return flightTarget_ != nullptr; }
+        bool followEnabled() const { return followEnabled_; }
+        void setFollowEnabled(bool enabled);
 
         // Rotate around a world position using the mouse movement in pixels.
         void orbit(glm::dvec3 targetKm, Vector2 mouseMovement);
@@ -49,21 +52,23 @@ namespace solar {
         double kmPerSceneUnit_;
         Camera3D camera_{};
         const CelestialBody* orbitTarget_ = nullptr;
-        const CelestialBody* followedBody_ = nullptr;
+        const CelestialBody* selectedBody_ = nullptr;
         const CelestialBody* flightTarget_ = nullptr;
         Vector2 pressPosition_{};
         bool dragging_ = false;
+        bool followEnabled_ = false;
+        glm::dvec3 lastSelectedPosition_{};
         bool flightDeparted_ = false;
         double flightElapsed_ = 0.0;
+        double flightAvoidanceElapsed_ = 0.0;
         double flightArrivalDistanceKm_ = 0.0;
         glm::dvec3 flightDepartureOffset_{};
         double flightPullbackKm_ = 0.0;
         glm::dvec3 flightStartOffset_{};
         glm::dvec3 flightEndOffset_{};
         glm::dvec3 flightStartDirection_{};
-        glm::dvec3 lastFollowedPosition_{};
 
         const CelestialBody* bodyUnderMouse(const Scene& scene) const;
-        bool updateFlight(glm::dvec3 targetKm, float elapsedSeconds);
+        bool updateFlight(glm::dvec3 targetKm, float elapsedSeconds, std::optional<glm::dvec3>& aimPoint);
     };
 } // namespace solar

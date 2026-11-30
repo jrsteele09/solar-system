@@ -35,6 +35,7 @@ namespace solar {
 
         // Return the body's position in kilometres from the Sun.
         glm::dvec3 positionKm() const { return positionKm_; }
+        glm::dvec3 previousPositionKm() const { return previousPositionKm_; }
 
         // Return the body's orientation matrix, which rotates the body from its default orientation.
         const glm::mat4& orientation() const { return orientation_; }
@@ -49,6 +50,9 @@ namespace solar {
         bool hasClouds() const { return clouds_ != nullptr; }
         Clouds& clouds();
         const Clouds& clouds() const;
+        bool hasCloudCover() const { return cloudCover_ != nullptr; }
+        bool cloudCoverEnabled() const { return cloudCoverEnabled_; }
+        void setCloudCoverEnabled(bool enabled);
 
         void update(const Ephemeris& ephemeris, double utc, double elapsedSeconds);
 
@@ -75,6 +79,7 @@ namespace solar {
         Body id_;
         std::function<glm::mat4(double, double)> orientationFunction_;
         glm::dvec3 positionKm_;
+        glm::dvec3 previousPositionKm_;
         glm::mat4 orientation_{1.0f};
 
         // Body geometry, draw scale and bounding radius for selection.
@@ -94,6 +99,8 @@ namespace solar {
 
         // Optional cloud texture, download state and display settings.
         std::unique_ptr<Clouds> clouds_;
+        std::unique_ptr<SurfaceTexture> cloudCover_;
+        bool cloudCoverEnabled_ = false;
 
         // Optional rings, drawn separately from the solid surface.
         std::unique_ptr<SurfaceTexture> ringTexture_;
@@ -160,6 +167,12 @@ namespace solar {
             return *this;
         }
 
+        // An opaque cloud cover has its own map of the body's visible appearance.
+        Builder& cloudCover(std::string path) {
+            cloudCover_ = std::move(path);
+            return *this;
+        }
+
         // Optional rings, with radii expressed as multiples of the body's radius.
         Builder& rings(std::string path, float innerRadius, float outerRadius) {
             rings_ = RingSource{std::move(path), innerRadius, outerRadius};
@@ -199,6 +212,7 @@ namespace solar {
 
         // Optional cloud download and image configuration.
         std::optional<CloudSource> clouds_;
+        std::string cloudCover_;
 
         // Optional ring asset and geometry configuration.
         struct RingSource {
