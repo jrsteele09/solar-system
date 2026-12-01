@@ -72,6 +72,7 @@ namespace solar {
         : id_(builder.id_), orientationFunction_(builder.orientation_), positionKm_(builder.position_),
           previousPositionKm_(builder.position_),
           size_(checkedSize(builder.radius_)), surfaceShader_(builder.surfaceShader_),
+          surfaceLongitudeOffset_(builder.surfaceLongitudeOffset_),
           drawSolid_(!builder.surface_.empty() || builder.style_ == SurfaceStyle::Solid), color_(builder.color_),
           effects_(builder.effects_) {
 
@@ -168,11 +169,14 @@ namespace solar {
     }
 
     void CelestialBody::setMaterialTexture(int map, Texture2D texture) {
+        if (map == MATERIAL_MAP_ALBEDO && surfaceLongitudeOffset_ != 0.0f)
+            rlTextureParameters(texture.id, RL_TEXTURE_WRAP_S, RL_TEXTURE_WRAP_REPEAT);
         SetMaterialTexture(&model_.materials[0], map, texture);
     }
 
     void CelestialBody::prepareLighting() const {
         if (surfaceShader_) {
+            surfaceShader_->setSurfaceLongitudeOffset(surfaceLongitudeOffset_);
             surfaceShader_->setNightLights(lightsEnabled());
             surfaceShader_->setClouds(clouds_ && clouds_->cloudsVisible());
             if (clouds_) {
@@ -206,6 +210,10 @@ namespace solar {
         }
         if (!cloudCover_.empty() && surface_.empty())
             throw std::invalid_argument{"An opaque cloud cover requires a surface"};
+        if (!std::isfinite(surfaceLongitudeOffset_) ||
+            (surfaceLongitudeOffset_ != 0.0f && (surface_.empty() || !surfaceShader_))) {
+            throw std::invalid_argument{"A surface longitude offset must be finite and requires a textured surface shader"};
+        }
 
         auto body = std::unique_ptr<CelestialBody>{new CelestialBody{*this}};
 

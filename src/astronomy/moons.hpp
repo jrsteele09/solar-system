@@ -13,6 +13,7 @@ namespace solar {
         Asset texture;
         std::optional<Asset> shapeModel = std::nullopt;
         int maxTextureWidth = 2048;
+        std::optional<Asset> cloudCoverTexture = std::nullopt;
     };
 
     inline constexpr MoonInfo majorMoons[] = {
@@ -28,7 +29,11 @@ namespace solar {
         {Body::Tethys, Body::Saturn, "Tethys", Asset::TethysTexture},
         {Body::Dione, Body::Saturn, "Dione", Asset::DioneTexture},
         {Body::Rhea, Body::Saturn, "Rhea", Asset::RheaTexture},
-        {Body::Titan, Body::Saturn, "Titan", Asset::TitanTexture},
+        {.id = Body::Titan,
+         .planet = Body::Saturn,
+         .name = "Titan",
+         .texture = Asset::TitanTexture,
+         .cloudCoverTexture = Asset::TitanCloudTexture},
         {Body::Iapetus, Body::Saturn, "Iapetus", Asset::IapetusTexture},
         {Body::Miranda, Body::Uranus, "Miranda", Asset::MirandaTexture},
         {Body::Ariel, Body::Uranus, "Ariel", Asset::ArielTexture},

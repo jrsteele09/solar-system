@@ -17,6 +17,7 @@ namespace solar {
         }
 
         sunPositionLocation_ = GetShaderLocation(shader_, sunPositionUniform);
+        surfaceLongitudeOffsetLocation_ = GetShaderLocation(shader_, "surfaceLongitudeOffset");
         nightLightsLocation_ = GetShaderLocation(shader_, nightLightsUniform);
         shadowsLocation_ = GetShaderLocation(shader_, shadowsUniform);
         cloudsLocation_ = GetShaderLocation(shader_, "cloudsEnabled");
@@ -24,7 +25,8 @@ namespace solar {
 
         shader_.locs[SHADER_LOC_MAP_EMISSION] = GetShaderLocation(shader_, nightMapUniform);
         shader_.locs[SHADER_LOC_MAP_OCCLUSION] = GetShaderLocation(shader_, "cloudMap");
-        if (sunPositionLocation_ < 0 || nightLightsLocation_ < 0 || shadowsLocation_ < 0 || cloudsLocation_ < 0 ||
+        if (sunPositionLocation_ < 0 || surfaceLongitudeOffsetLocation_ < 0 || nightLightsLocation_ < 0 ||
+            shadowsLocation_ < 0 || cloudsLocation_ < 0 ||
             cloudOpacityLocation_ < 0 || shader_.locs[SHADER_LOC_MAP_OCCLUSION] < 0 ||
             shader_.locs[SHADER_LOC_MAP_EMISSION] < 0) {
             UnloadShader(shader_);
@@ -36,6 +38,10 @@ namespace solar {
 
     void SurfaceShader::setSunPosition(Vector3 position) const {
         SetShaderValue(shader_, sunPositionLocation_, &position, SHADER_UNIFORM_VEC3);
+    }
+
+    void SurfaceShader::setSurfaceLongitudeOffset(float turns) const {
+        SetShaderValue(shader_, surfaceLongitudeOffsetLocation_, &turns, SHADER_UNIFORM_FLOAT);
     }
 
     void SurfaceShader::setNightLights(bool enabled) const {

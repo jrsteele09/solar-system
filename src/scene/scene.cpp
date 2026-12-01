@@ -21,6 +21,8 @@ namespace solar {
     constexpr double neptuneRadiusKm = 24622.0;
     constexpr double plutoRadiusKm = 1188.3;
 
+    constexpr float plutoSurfaceLongitudeOffset = 0.5f;
+
     constexpr float saturnRingInnerRadiusRatio = 74658.0f / static_cast<float>(saturnRadiusKm);
     constexpr float saturnRingOuterRadiusRatio = 136780.0f / static_cast<float>(saturnRadiusKm);
 
@@ -36,7 +38,6 @@ namespace solar {
           sunGlow_(resolveAsset(Asset::SunGlowShader).c_str()), stars_(resolveAsset(Asset::StarCatalogue).c_str()) {
 
         loadOrientationModels(resolveAsset(Asset::PlanetaryConstants).c_str());
-
         const Mesh planetSphereMesh = Mesh::createSphere(1.0f, 96, 160);
 
         // Lambda to create a celestial body builder with common settings.
@@ -46,19 +47,11 @@ namespace solar {
                 .position(ephemeris_.position(id, utcSeconds))
                 .surface(resolveAsset(texture))
                 .surfaceShader(surfaceShader_)
-                .orientation([id](double utc, double) {
-                    auto rotation = orientation(id, utc);
-                    if (id == Body::Pluto) {
-                        // NASA's Pluto map is centred near 180 degrees longitude;
-                        // the sphere mesh places the centre of its map at zero.
-                        rotation[0] = -rotation[0];
-                        rotation[2] = -rotation[2];
-                    }
-                    return rotation;
-                });
+                .orientation([id](double utc, double) { return orientation(id, utc); });
             return builder;
         };
 
+        // Lambda to add moons to a system
         auto addMoon = [&](const MoonInfo& moon, const Mesh& mesh, double meshScaleKm) {
             CelestialBody::Builder builder{mesh, meshScaleKm / kmPerSceneUnit};
             builder.id(moon.id)
@@ -66,18 +59,22 @@ namespace solar {
                 .orientation([id = moon.id](double utc, double) { return orientation(id, utc); })
                 .surface(resolveAsset(moon.texture), moon.maxTextureWidth)
                 .surfaceShader(surfaceShader_);
-            if (moon.id == Body::Titan)
-                builder.cloudCover(resolveAsset(Asset::TitanCloudTexture));
+
+            if (moon.cloudCoverTexture) {
+                builder.cloudCover(resolveAsset(*moon.cloudCoverTexture));
+            }
             bodies_.push_back(builder.build());
         };
 
+        // Add a planetary system + moons
         auto addSystem = [&](std::unique_ptr<CelestialBody> body) {
             const Body planetId = body->id();
             bodies_.push_back(std::move(body));
 
             for (const auto& moon : majorMoons) {
-                if (moon.planet != planetId)
+                if (moon.planet != planetId) {
                     continue;
+                }
 
                 if (moon.shapeModel) {
                     const auto path = resolveAsset(*moon.shapeModel);
@@ -118,7 +115,9 @@ namespace solar {
                 .build());
         addSystem(body(Body::Uranus, uranusRadiusKm, Asset::UranusTexture).build());
         addSystem(body(Body::Neptune, neptuneRadiusKm, Asset::NeptuneTexture).build());
-        addSystem(body(Body::Pluto, plutoRadiusKm, Asset::PlutoTexture).build());
+        addSystem(body(Body::Pluto, plutoRadiusKm, Asset::PlutoTexture)
+                      .surfaceLongitudeOffset(plutoSurfaceLongitudeOffset)
+                      .build());
     }
 
     const CelestialBody& Scene::getCelestialBody(Body id) const {
@@ -143,8 +142,9 @@ namespace solar {
 
     void Scene::update(double utc, double elapsedSeconds) {
         currentUtc_ = utc;
-        for (const auto& body : bodies_)
+        for (const auto& body : bodies_) {
             body->update(ephemeris_, utc, elapsedSeconds);
+        }
     }
 
     void Scene::draw(const Camera& camera, float elapsedSeconds) const {

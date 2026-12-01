@@ -90,6 +90,7 @@ namespace solar {
         // Owned surface texture, shared shader and base appearance.
         std::unique_ptr<SurfaceTexture> surface_;
         const SurfaceShader* surfaceShader_;
+        float surfaceLongitudeOffset_;
         bool drawSolid_;
         Color color_;
 
@@ -142,6 +143,15 @@ namespace solar {
 
         Builder& surfaceShader(const SurfaceShader& value) {
             surfaceShader_ = &value;
+            return *this;
+        }
+
+        // Slide the map around the globe when its centre doesn't match the mesh.
+        // Pluto's NASA colour map lines up column for column with the USGS map,
+        // which runs from 0 to 360 degrees east. That puts 180 degrees at the centre.
+        // The mesh expects 0 degrees there, so an offset of 0.5 slides the map halfway around the globe.
+        Builder& surfaceLongitudeOffset(float turns) {
+            surfaceLongitudeOffset_ = turns;
             return *this;
         }
 
@@ -204,6 +214,7 @@ namespace solar {
         std::string surface_;
         int surfaceMaxWidth_ = 0;
         const SurfaceShader* surfaceShader_ = nullptr;
+        float surfaceLongitudeOffset_ = 0.0f;
         SurfaceStyle style_ = SurfaceStyle::Wireframe;
         Color color_ = WHITE;
 

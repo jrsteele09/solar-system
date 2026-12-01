@@ -14,6 +14,7 @@ namespace solar {
 
         // The Sun's position uses the same camera-relative coordinates as the body.
         void setSunPosition(Vector3 position) const;
+        void setSurfaceLongitudeOffset(float turns) const;
         void setNightLights(bool enabled) const;
         void setClouds(bool enabled) const;
         void setCloudOpacity(float opacity) const;
@@ -23,6 +24,7 @@ namespace solar {
       private:
         Shader shader_{};
         int sunPositionLocation_;
+        int surfaceLongitudeOffsetLocation_;
         int nightLightsLocation_;
         int shadowsLocation_;
         int cloudsLocation_;

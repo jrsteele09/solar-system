@@ -5,6 +5,7 @@ in vec3 worldNormal;
 in vec2 texCoord;
 
 uniform sampler2D texture0;
+uniform float surfaceLongitudeOffset;
 uniform sampler2D nightMap;
 uniform sampler2D cloudMap;
 uniform int cloudsEnabled;
@@ -20,7 +21,8 @@ void main() {
     vec3 normal = normalize(worldNormal);
     vec3 towardSun = normalize(sunPosition - worldPosition);
     float sunlight = max(dot(normal, towardSun), 0.0);
-    vec4 surface = texture(texture0, texCoord) * colDiffuse;
+    vec2 surfaceUV = vec2(texCoord.x + surfaceLongitudeOffset, texCoord.y);
+    vec4 surface = texture(texture0, surfaceUV) * colDiffuse;
     float cloud = cloudsEnabled != 0 ? texture(cloudMap, texCoord).r : 0.0;
     float cloudOpacity = (1.0 - exp(-cloud * cloud * 2.6)) * cloudOpacityScale;
     surface.rgb = mix(surface.rgb, vec3(0.92, 0.93, 0.94), cloudOpacity);
